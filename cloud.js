@@ -67,6 +67,8 @@ app.hookMode(()=>{
   el('nextPrompt').disabled=enabled||app.isBusy();
   el('enableCloudAI').disabled=app.isBusy();
   el('enableCloudAI').checked=enabled;
+  el('providerSelect').value=app.state().settings.aiProvider||'deepseek';
+  el('providerSelect').disabled=app.isBusy();
 });
 app.hookSend(async()=>{
   const text=el('chatInput').value.trim();if(!text||app.isBusy())return;
@@ -74,6 +76,7 @@ app.hookSend(async()=>{
   if(app.state().settings.mode==='offline'){app.offlineSend();return;}
   if(!sync){app.toast('请先登录');return;}
   if(sync.conflict){app.toast('请先处理云端版本冲突');return;}
+  const chosenProvider=el('providerSelect').value;
   app.setBusy(true);app.add('user',text,'learner',current);el('chatInput').value='';
   el('aiStatus').textContent='先保存学习记录，再请求在线AI…';
   let requestController=null;
@@ -82,11 +85,12 @@ app.hookSend(async()=>{
     requestController=new AbortController();app.setController(requestController);
     const timeout=setTimeout(()=>requestController.abort(),75000);
     let response;
-    try{response=await api('/functions/v1/'+encodeURIComponent(config.functionName||'learning-coach'),{method:'POST',signal:requestController.signal,body:JSON.stringify({sessionId:current.id,version:sync.version,message:text})});}
+    try{response=await api('/functions/v1/'+encodeURIComponent(config.functionName||'learning-coach'),{method:'POST',signal:requestController.signal,body:JSON.stringify({sessionId:current.id,version:sync.version,message:text,provider:chosenProvider})});}
     finally{clearTimeout(timeout);}
     if(typeof response.answer!=='string'||!response.answer.trim())throw new Error('AI没有返回可用回答');
     app.add('assistant',response.answer,'cloud',current);
-    await sync.flush();el('aiStatus').textContent='反馈及对话已保存到云端。请核对事实和语言判断。';
+    Object.assign(current.messages.at(-1),{provider:response.provider,model:response.model});app.save();app.renderChat();
+    await sync.flush();el('aiStatus').textContent='已由 '+response.provider+' / '+response.model+' 回复并保存到云端。请核对事实和语言判断。';
   }catch(error){
     const message=error.name==='AbortError'?'生成已停止或超时，问题仍已保留。':error.message;
     app.add('system',message,'system',current);el('aiStatus').textContent=message;
@@ -106,6 +110,7 @@ el('loginForm').onsubmit=async event=>{
 el('enableCloudAI').onchange=()=>{
   app.state().settings.mode=el('enableCloudAI').checked?'local':'offline';app.save();app.updateMode();
 };
+el('providerSelect').onchange=()=>{app.state().settings.aiProvider=el('providerSelect').value;app.save();app.updateMode();};
 el('syncNow').onclick=async()=>{try{if(!sync)return;await sync.flush();if(!sync.dirty){loading=true;try{const remote=await sync.load();if(remote)app.replace(remote);}finally{loading=false;}}}catch(error){app.toast(error.message);}};
 el('resolveConflict').onclick=async()=>{
   if(!confirm('先下载当前本机档案副本，然后读取云端版本。不会合并修改，继续吗？'))return;
